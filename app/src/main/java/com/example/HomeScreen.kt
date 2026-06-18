@@ -6,9 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.List
-import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -21,11 +19,25 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import java.util.Locale
+
 @Composable
-fun HomeScreen(navController: NavController) {
+fun HomeScreen(viewModel: MainViewModel, navController: NavController) {
+    val reports by viewModel.allReports.collectAsState()
+    val scrollState = rememberScrollState()
+    
+    val totalReports = reports.size
+    val totalFinancialLoss = reports.mapNotNull { it.estimatedDamage }.sum()
+
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(scrollState)
             .padding(16.dp)
     ) {
         Text(
@@ -40,7 +52,95 @@ fun HomeScreen(navController: NavController) {
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(20.dp))
+
+        // Live Dashboard Statistics Row
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Card(
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Meldungen",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Icon(
+                            imageVector = Icons.Filled.List,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "$totalReports",
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                    Text(
+                        text = "Schadensfälle erfasst",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.7f)
+                    )
+                }
+            }
+
+            Card(
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Schadenswert",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Icon(
+                            imageVector = Icons.Filled.Payments,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "${String.format(Locale.GERMANY, "%,.0f", totalFinancialLoss)} €",
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onTertiaryContainer
+                    )
+                    Text(
+                        text = "Veranschlagte Kosten",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.7f)
+                    )
+                }
+            }
+        }
+        
+        Spacer(Modifier.height(20.dp))
         
         Card(
             modifier = Modifier.fillMaxWidth().height(180.dp),
@@ -82,7 +182,7 @@ fun HomeScreen(navController: NavController) {
             Spacer(Modifier.width(16.dp))
             DashboardButton(
                 icon = Icons.Filled.List,
-                label = "Meldungen",
+                label = "Schadensliste",
                 modifier = Modifier.weight(1f)
             ) { navController.navigate("wildschaeden") }
         }
@@ -94,7 +194,39 @@ fun HomeScreen(navController: NavController) {
                 modifier = Modifier.weight(1f)
             ) { navController.navigate("assistent") }
             Spacer(Modifier.width(16.dp))
-            Spacer(Modifier.weight(1f)) // empty space to align
+            DashboardButton(
+                icon = Icons.Filled.Map,
+                label = "Revierkarte",
+                modifier = Modifier.weight(1f)
+            ) { navController.navigate("karte") }
+        }
+        Spacer(Modifier.height(16.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            DashboardButton(
+                icon = Icons.Filled.ViewKanban,
+                label = "Pächter Kanban",
+                modifier = Modifier.weight(1f)
+            ) { navController.navigate("paechter") }
+            Spacer(Modifier.width(16.dp))
+            DashboardButton(
+                icon = Icons.Filled.Assessment,
+                label = "Abschussliste",
+                modifier = Modifier.weight(1f)
+            ) { navController.navigate("abschuesse") }
+        }
+        Spacer(Modifier.height(16.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            DashboardButton(
+                icon = Icons.Filled.Calculate,
+                label = "Kalkulator",
+                modifier = Modifier.weight(1f)
+            ) { navController.navigate("kalkulator") }
+            Spacer(Modifier.width(16.dp))
+            DashboardButton(
+                icon = Icons.Filled.Checklist,
+                label = "Checklisten",
+                modifier = Modifier.weight(1f)
+            ) { navController.navigate("checklisten") }
         }
     }
 }

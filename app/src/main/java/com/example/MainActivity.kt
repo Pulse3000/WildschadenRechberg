@@ -26,6 +26,22 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+
+        // Dynamically request notification permissions on Android 13+ (Tiramisu API 33)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            val permissionCheck = androidx.core.content.ContextCompat.checkSelfPermission(
+                this,
+                android.Manifest.permission.POST_NOTIFICATIONS
+            )
+            if (permissionCheck != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                androidx.core.app.ActivityCompat.requestPermissions(
+                    this,
+                    arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
+                    101
+                )
+            }
+        }
+
         setContent {
             MyApplicationTheme {
                 MainScreen(mainViewModel, chatViewModel)
@@ -112,19 +128,19 @@ fun MainScreen(mainViewModel: MainViewModel, chatViewModel: ChatViewModel) {
                 startDestination = "home",
                 modifier = Modifier.padding(innerPadding)
             ) {
-                composable("home") { HomeScreen(navController) }
+                composable("home") { HomeScreen(mainViewModel, navController) }
                 composable("wildschaeden") { WildschaedenListScreen(mainViewModel, navController) }
                 composable("neuer_schaden") { NeuerSchadenScreen(mainViewModel, navController) }
                 composable("assistent") { ChatScreen(chatViewModel) }
-                composable("karte") { PlaceholderScreen("Karte") }
-                composable("abschuesse") { PlaceholderScreen("Abschüsse") }
-                composable("sichtungen") { PlaceholderScreen("Sichtungen") }
-                composable("checklisten") { PlaceholderScreen("Checklisten") }
-                composable("kalkulator") { PlaceholderScreen("Kalkulator") }
-                composable("statistiken") { PlaceholderScreen("Statistiken") }
-                composable("offline_sync") { PlaceholderScreen("Offline Sync") }
-                composable("paechter") { PlaceholderScreen("Pächter Kanban") }
-                composable("admin") { PlaceholderScreen("Admin Einstellungen") }
+                composable("karte") { MapScreen(mainViewModel) }
+                composable("abschuesse") { AbschuesseScreen(mainViewModel) }
+                composable("sichtungen") { SichtungenScreen(mainViewModel) }
+                composable("checklisten") { ChecklistenScreen() }
+                composable("kalkulator") { KalkulatorScreen() }
+                composable("statistiken") { StatistikenScreen(mainViewModel) }
+                composable("offline_sync") { OfflineSyncScreen() }
+                composable("paechter") { PaechterKanbanScreen(mainViewModel) }
+                composable("admin") { AdminEinstellungenScreen(mainViewModel) }
             }
         }
     }

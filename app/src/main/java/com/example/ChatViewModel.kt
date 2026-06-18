@@ -99,4 +99,11 @@ class ChatViewModel : ViewModel() {
             }
         }
     }
+
+    fun clearChat() {
+        _messages.value = listOf(
+            Content(role = "model", parts = listOf(Part(text = "Hallo! Ich bin dein Wildschaden-Experte. Frag mich alles zu Spuren, Rechten oder Tierarten.")))
+        )
+        _isLoading.value = false
+    }
 }
