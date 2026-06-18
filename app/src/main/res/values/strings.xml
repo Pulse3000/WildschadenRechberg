@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">Wildschaden</string>
+  <string name="dashboard">Dashboard</string>
+  <string name="melden">Melden</string>
+  <string name="experte">Experte</string>
+  <string name="neuer_schaden">Neuen Schaden melden</string>
+</resources>
