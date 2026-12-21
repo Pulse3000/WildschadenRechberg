@@ -1,18 +1,24 @@
+# Build & IDE
 *.iml
-.gradle
-.kotlin
-/local.properties
-/.idea/caches
-/.idea/libraries
-/.idea/modules.xml
-/.idea/workspace.xml
-/.idea/navEditor.xml
-/.idea/assetWizardSettings.xml
+.gradle/
+.kotlin/
+/build/
+/*/build/
+captures/
+.externalNativeBuild/
+.cxx/
+.idea/
 .DS_Store
-/build
-/captures
-.externalNativeBuild
-.cxx
+
+# Lokale Konfiguration & Geheimnisse (niemals committen!)
+/local.properties
 local.properties
 .env
-debug.keystore
+*.jks
+*.keystore
+
+# Reverse-Engineering-Analyse & Eingabe-APKs
+/_analysis/
+_analysis/
+/input_apks/
+input_apks/

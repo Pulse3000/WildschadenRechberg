@@ -1,0 +1,17 @@
+## Lokale Konfiguration (wird NICHT in Git versioniert)
+## Kopiere diese Datei nach `local.properties` und trage deine lokalen Werte ein.
+
+# Pfad zum lokalen Android SDK (wird von Android Studio i. d. R. automatisch gesetzt)
+# sdk.dir=/Pfad/zum/Android/Sdk
+
+# Optional: Gemini API-Key für KI-Bilderkennung & KI-Assistent "Hubertus" (Google AI Studio)
+# (Fällt ohne Key automatisch auf die integrierte Offline-Heuristik & Offline-Expertenantworten zurück)
+GEMINI_API_KEY=YOUR_GEMINI_API_KEY
+
+# Optional: Gemini Modellname & Basis-URL
+GEMINI_MODEL=gemini-3.5-flash
+GEMINI_BASE_URL=https://generativelanguage.googleapis.com/
+
+# Optional: OpenWeatherMap API-Key für Live-Wetterdaten bei Schadensmeldungen
+# (Fällt ohne Key automatisch auf die schlüsselfreie Open-Meteo-API zurück)
+OPENWEATHERMAP_API_KEY=YOUR_OPENWEATHERMAP_API_KEY

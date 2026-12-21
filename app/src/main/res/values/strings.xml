@@ -1,7 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Wildschaden</string>
-  <string name="dashboard">Dashboard</string>
-  <string name="melden">Melden</string>
-  <string name="experte">Experte</string>
-  <string name="neuer_schaden">Neuen Schaden melden</string>
+    <string name="app_name">Wildschaden Rechberg</string>
+    <string name="app_brand_title">Die Wildschaden App</string>
+    <string name="app_brand_subtitle">Rechberg &amp; Umgebung</string>
+    <string name="stats_title">Rechberg Kanzel &amp; Revier-Statistiken</string>
+    <string name="map_preview_title">Interaktive Revierkarte</string>
+    <string name="harvest_subtitle">Erfasse und verwalte die Erreichung deiner Abschusspläne im Revier Rechberg.</string>
+    <string name="sighting_subtitle">Trage Sichtungen, Schwarzwildrotten oder Wechsel im Jagdbogen Rechberg ein.</string>
+    <string name="offline_sync_intro">Das Revier Rechberg weist im Wald und an den Hängen teilweise keine Mobilfunkabdeckung auf. Alle Schadensberichte, GPS-Pins und Kartenkacheln werden lokal gespeichert und funktionieren vollständig offline.</string>
+    <string name="default_coordinator_email">vorstand@jagdgenossen-rechberg.de</string>
+    <string name="hunter_email_domain">jagd-rechberg.de</string>
+
+    <string name="nav_home">Übersicht</string>
+    <string name="nav_gps_tracking">GPS-Radius ablaufen</string>
+    <string name="nav_damages">Wildschäden</string>
+    <string name="nav_new_damage">Neuer Schaden</string>
+    <string name="nav_map">Revierkarte</string>
+    <string name="nav_kanban">Pächter Kanban</string>
+    <string name="nav_calculator">Kostenschätzung</string>
+    <string name="nav_sightings">Sichtungen</string>
+    <string name="nav_checklists">Checklisten</string>
+    <string name="nav_assistant">KI Assistent</string>
+    <string name="nav_statistics">Statistiken</string>
+    <string name="nav_harvests">Abschussliste</string>
+    <string name="nav_offline_sync">Offline-Kacheln &amp; Sync</string>
+    <string name="nav_wildkameras">Wildkameras &amp; Sensoren</string>
+    <string name="nav_admin">Admin &amp; Benachrichtigung</string>
 </resources>
