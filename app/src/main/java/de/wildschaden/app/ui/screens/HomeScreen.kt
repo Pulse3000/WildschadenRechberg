@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,13 +30,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MyLocation
@@ -58,8 +59,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -74,6 +75,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -81,6 +85,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
 import com.google.android.gms.location.LocationServices
 import de.wildschaden.app.BuildConfig
@@ -104,12 +109,43 @@ import org.osmdroid.views.overlay.MapEventsOverlay
 import org.osmdroid.views.overlay.Marker
 import java.util.Locale
 
+@Immutable
 private data class HomeToolSpec(
     val title: String,
     val subtitle: String,
     val route: String,
     val icon: ImageVector
 )
+
+@Immutable
+private data class SpeciesCountItem(
+    val label: String,
+    val count: Int
+)
+
+@Immutable
+private data class HomeDashboardStats(
+    val totalCount: Int,
+    val openCount: Int,
+    val inProgressCount: Int,
+    val doneCount: Int,
+    val recentReports: List<DamageReport>,
+    val speciesCounts: List<SpeciesCountItem>,
+    val totalEur: Double
+)
+
+private val HomeTools: List<HomeToolSpec> = listOf(
+    HomeToolSpec("GPS-Radius", "Perimeter ablaufen", "gps_tracking", Icons.AutoMirrored.Filled.DirectionsWalk),
+    HomeToolSpec("Kalkulator", "Schadenssummen", "kalkulator", Icons.Filled.Calculate),
+    HomeToolSpec("Pächter Kanban", "Statusverwaltung", "paechter", Icons.Filled.ViewKanban),
+    HomeToolSpec("KI Assistent", "Hubertus Schadens-Chat", "assistent", Icons.AutoMirrored.Filled.Chat),
+    HomeToolSpec("Checklisten", "Dokumentationshilfe", "checklisten", Icons.Filled.Checklist),
+    HomeToolSpec("Sichtungen", "Wildtier-Protokoll", "sichtungen", Icons.Filled.Visibility),
+    HomeToolSpec("Abschussliste", "Jagdstrecke", "abschuesse", Icons.Filled.Assessment),
+    HomeToolSpec("Offline-Kacheln", "Karten-Speicher", "offline_sync", Icons.Filled.Sync)
+)
+
+private val HomeToolRows: List<List<HomeToolSpec>> = HomeTools.chunked(2)
 
 @SuppressLint("MissingPermission")
 @Composable
@@ -118,8 +154,8 @@ fun HomeScreen(
     navController: NavController
 ) {
     val context = LocalContext.current
-    val reports by viewModel.allReports.collectAsState()
-    val adminSettings by viewModel.adminSettings.collectAsState()
+    val reports by viewModel.allReports.collectAsStateWithLifecycle()
+    val adminSettings by viewModel.adminSettings.collectAsStateWithLifecycle()
 
     var pinnedPoint by remember { mutableStateOf<GeoPoint?>(null) }
     var activeMarker by remember { mutableStateOf<Marker?>(null) }
@@ -236,44 +272,48 @@ fun HomeScreen(
         map.invalidate()
     }
 
-    val totalCount = reports.size
-    val openCount = remember(reports) { reports.count { it.status == "Neu" || it.status == "Offen" } }
-    val inProgressCount = remember(reports) { reports.count { it.status == "In Bearbeitung" } }
-    val doneCount = remember(reports) { reports.count { it.status == "Erledigt" || it.status == "Abgeschlossen" } }
-    val recentReports = remember(reports) { reports.take(4) }
-    val speciesCounts = remember(reports) {
-        listOf(
-            "Schwarzwild (Wildschwein)",
-            "Rehwild",
-            "Rotwild",
-            "Damwild / Dachs"
-        ).map { label ->
-            val count = if (label == "Damwild / Dachs") {
-                reports.count {
-                    it.animal.contains("Damwild", ignoreCase = true) ||
-                        it.animal.contains("Dachs", ignoreCase = true)
-                }
-            } else {
-                reports.count { it.animal.equals(label, ignoreCase = true) }
-            }
-            label to count
-        }
-    }
-    val totalEur = remember(reports) { reports.mapNotNull { it.estimatedDamage }.sum() }
+    // Single-pass aggregation over reports to minimize recomposition work
+    val stats = remember(reports) {
+        var openCount = 0
+        var inProgressCount = 0
+        var doneCount = 0
+        var boarCount = 0
+        var roeCount = 0
+        var redDeerCount = 0
+        var fallowBadgerCount = 0
+        var totalEur = 0.0
 
-    val tools = remember {
-        listOf(
-            HomeToolSpec("GPS-Radius", "Perimeter ablaufen", "gps_tracking", Icons.AutoMirrored.Filled.DirectionsWalk),
-            HomeToolSpec("Kalkulator", "Schadenssummen", "kalkulator", Icons.Filled.Calculate),
-            HomeToolSpec("Pächter Kanban", "Statusverwaltung", "paechter", Icons.Filled.ViewKanban),
-            HomeToolSpec("KI Assistent", "Hubertus Schadens-Chat", "assistent", Icons.AutoMirrored.Filled.Chat),
-            HomeToolSpec("Checklisten", "Dokumentationshilfe", "checklisten", Icons.Filled.Checklist),
-            HomeToolSpec("Sichtungen", "Wildtier-Protokoll", "sichtungen", Icons.Filled.Visibility),
-            HomeToolSpec("Abschussliste", "Jagdstrecke", "abschuesse", Icons.Filled.Assessment),
-            HomeToolSpec("Offline-Kacheln", "Karten-Speicher", "offline_sync", Icons.Filled.Sync)
+        for (report in reports) {
+            when (report.status) {
+                "Neu", "Offen" -> openCount++
+                "In Bearbeitung" -> inProgressCount++
+                "Erledigt", "Abgeschlossen" -> doneCount++
+            }
+            when {
+                report.animal.equals("Schwarzwild (Wildschwein)", ignoreCase = true) -> boarCount++
+                report.animal.equals("Rehwild", ignoreCase = true) -> roeCount++
+                report.animal.equals("Rotwild", ignoreCase = true) -> redDeerCount++
+                report.animal.contains("Damwild", ignoreCase = true) ||
+                    report.animal.contains("Dachs", ignoreCase = true) -> fallowBadgerCount++
+            }
+            report.estimatedDamage?.let { totalEur += it }
+        }
+
+        HomeDashboardStats(
+            totalCount = reports.size,
+            openCount = openCount,
+            inProgressCount = inProgressCount,
+            doneCount = doneCount,
+            recentReports = reports.take(4),
+            speciesCounts = listOf(
+                SpeciesCountItem("Schwarzwild (Wildschwein)", boarCount),
+                SpeciesCountItem("Rehwild", roeCount),
+                SpeciesCountItem("Rotwild", redDeerCount),
+                SpeciesCountItem("Damwild / Dachs", fallowBadgerCount)
+            ),
+            totalEur = totalEur
         )
     }
-    val toolRows = remember(tools) { tools.chunked(2) }
 
     Column(
         modifier = Modifier
@@ -297,7 +337,7 @@ fun HomeScreen(
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.forest_hero_1781741451186),
-                    contentDescription = "Wald in Rechberg",
+                    contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -319,10 +359,13 @@ fun HomeScreen(
                         .padding(18.dp),
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.semantics(mergeDescendants = true) { heading() }
+                    ) {
                         Image(
                             painter = painterResource(id = R.drawable.app_logo_rechberg),
-                            contentDescription = "Logo Rechberg",
+                            contentDescription = null,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
                                 .size(48.dp)
@@ -356,6 +399,7 @@ fun HomeScreen(
                             ),
                             modifier = Modifier
                                 .weight(1.3f)
+                                .heightIn(min = 48.dp)
                                 .testTag("report_new_damage_btn")
                         ) {
                             Icon(imageVector = Icons.Filled.Add, contentDescription = null)
@@ -367,7 +411,9 @@ fun HomeScreen(
                             onClick = { navController.navigate("gps_tracking") },
                             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.7f)),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                            modifier = Modifier.weight(0.95f)
+                            modifier = Modifier
+                                .weight(0.95f)
+                                .heightIn(min = 48.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.DirectionsWalk,
@@ -390,14 +436,14 @@ fun HomeScreen(
             HomeStatCard(
                 emoji = "📋",
                 title = "Gesamt",
-                value = totalCount.toString(),
+                value = stats.totalCount.toString(),
                 subtitle = "Schäden erfasst",
                 modifier = Modifier.weight(1f)
             )
             HomeStatCard(
                 emoji = "⚠️",
                 title = "Offen",
-                value = openCount.toString(),
+                value = stats.openCount.toString(),
                 subtitle = "Noch unbearbeitet",
                 modifier = Modifier.weight(1f)
             )
@@ -409,14 +455,14 @@ fun HomeScreen(
             HomeStatCard(
                 emoji = "🔍",
                 title = "In Bearbeitung",
-                value = inProgressCount.toString(),
+                value = stats.inProgressCount.toString(),
                 subtitle = "Wird bearbeitet",
                 modifier = Modifier.weight(1f)
             )
             HomeStatCard(
                 emoji = "✅",
                 title = "Erledigt",
-                value = doneCount.toString(),
+                value = stats.doneCount.toString(),
                 subtitle = "Abgeschlossen",
                 modifier = Modifier.weight(1f)
             )
@@ -444,7 +490,8 @@ fun HomeScreen(
                         Text(
                             text = "Interaktive Revierkarte",
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.semantics { heading() }
                         )
                         Text(
                             text = "Tippe auf die Karte, um den Fundort direkt zu markieren",
@@ -499,61 +546,67 @@ fun HomeScreen(
                     Row(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(8.dp),
+                            .padding(6.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Surface(
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.surface,
-                            shadowElevation = 2.dp,
-                            modifier = Modifier.clickable {
-                                val hasPerm = ContextCompat.checkSelfPermission(
-                                    context,
-                                    Manifest.permission.ACCESS_FINE_LOCATION
-                                ) == PackageManager.PERMISSION_GRANTED
-                                if (hasPerm) {
-                                    LocationServices.getFusedLocationProviderClient(context)
-                                        .lastLocation
-                                        .addOnSuccessListener { loc ->
-                                            if (loc != null) {
-                                                mapInstance?.controller?.animateTo(
-                                                    GeoPoint(loc.latitude, loc.longitude)
-                                                )
-                                            }
-                                        }
-                                } else {
-                                    locationLauncher.launch(
-                                        arrayOf(
-                                            Manifest.permission.ACCESS_FINE_LOCATION,
-                                            Manifest.permission.ACCESS_COARSE_LOCATION
-                                        )
-                                    )
-                                }
-                            }
+                            shadowElevation = 2.dp
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.MyLocation,
-                                contentDescription = "Standort",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(8.dp).size(18.dp)
-                            )
+                            IconButton(
+                                onClick = {
+                                    val hasPerm = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.ACCESS_FINE_LOCATION
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (hasPerm) {
+                                        LocationServices.getFusedLocationProviderClient(context)
+                                            .lastLocation
+                                            .addOnSuccessListener { loc ->
+                                                if (loc != null) {
+                                                    mapInstance?.controller?.animateTo(
+                                                        GeoPoint(loc.latitude, loc.longitude)
+                                                    )
+                                                }
+                                            }
+                                    } else {
+                                        locationLauncher.launch(
+                                            arrayOf(
+                                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                                Manifest.permission.ACCESS_COARSE_LOCATION
+                                            )
+                                        )
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.MyLocation,
+                                    contentDescription = "Meinen GPS-Standort anzeigen",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
 
                         Surface(
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.surface,
-                            shadowElevation = 2.dp,
-                            modifier = Modifier.clickable {
-                                mapInstance?.controller?.setZoom(14.2)
-                                mapInstance?.controller?.animateTo(rechbergCenter)
-                            }
+                            shadowElevation = 2.dp
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.CenterFocusStrong,
-                                contentDescription = "Zentrieren",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(8.dp).size(18.dp)
-                            )
+                            IconButton(
+                                onClick = {
+                                    mapInstance?.controller?.setZoom(14.2)
+                                    mapInstance?.controller?.animateTo(rechbergCenter)
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.CenterFocusStrong,
+                                    contentDescription = "Karte auf Revier Rechberg zentrieren",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -677,21 +730,22 @@ fun HomeScreen(
                     Text(
                         text = "Letzte Schäden",
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.semantics { heading() }
                     )
                     TextButton(onClick = { navController.navigate("wildschaeden") }) {
                         Text("Alle anzeigen →")
                     }
                 }
 
-                if (recentReports.isEmpty()) {
+                if (stats.recentReports.isEmpty()) {
                     Text(
                         text = "Noch keine Schäden erfasst.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 } else {
-                    recentReports.forEachIndexed { idx, rep ->
+                    stats.recentReports.forEachIndexed { idx, rep ->
                         if (idx > 0) HorizontalDivider()
                         HomeDamageRowItem(
                             report = rep,
@@ -716,24 +770,28 @@ fun HomeScreen(
                 Text(
                     text = "Schäden pro Wildart",
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.semantics { heading() }
                 )
-                val denom = totalCount.coerceAtLeast(1)
-                speciesCounts.forEach { (label, count) ->
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                val denom = stats.totalCount.coerceAtLeast(1)
+                stats.speciesCounts.forEach { item ->
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.semantics(mergeDescendants = true) {}
+                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text(text = label, style = MaterialTheme.typography.bodySmall)
+                            Text(text = item.label, style = MaterialTheme.typography.bodySmall)
                             Text(
-                                text = count.toString(),
+                                text = item.count.toString(),
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.Bold
                             )
                         }
                         LinearProgressIndicator(
-                            progress = { (count.toFloat() / denom.toFloat()).coerceIn(0f, 1f) },
+                            progress = { (item.count.toFloat() / denom.toFloat()).coerceIn(0f, 1f) },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(6.dp)
@@ -744,7 +802,9 @@ fun HomeScreen(
 
                 HorizontalDivider()
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics(mergeDescendants = true) {},
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
@@ -753,7 +813,7 @@ fun HomeScreen(
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = String.format(Locale.GERMANY, "%,.0f €", totalEur),
+                        text = String.format(Locale.GERMANY, "%,.0f €", stats.totalEur),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
@@ -777,7 +837,8 @@ fun HomeScreen(
                 Text(
                     text = "Jagdpächter / Behörde informieren",
                     style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.semantics { heading() }
                 )
                 Text(
                     text = "Hans Müller (Jagdpächter Rechberg) · ${adminSettings.coordinatorContact}",
@@ -790,7 +851,7 @@ fun HomeScreen(
                             data = Uri.parse("mailto:${adminSettings.coordinatorContact}")
                             putExtra(
                                 Intent.EXTRA_SUBJECT,
-                                "Wildschadensmeldung Revier Rechberg ($totalCount erfasst)"
+                                "Wildschadensmeldung Revier Rechberg (${stats.totalCount} erfasst)"
                             )
                         }
                         runCatching { context.startActivity(intent) }.onFailure {
@@ -801,7 +862,9 @@ fun HomeScreen(
                             ).show()
                         }
                     },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Email,
@@ -818,10 +881,11 @@ fun HomeScreen(
         Text(
             text = "Weitere Werkzeuge",
             style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.semantics { heading() }
         )
 
-        toolRows.forEach { pair ->
+        HomeToolRows.forEach { pair ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -871,7 +935,7 @@ private fun HomeStatCard(
     modifier: Modifier = Modifier
 ) {
     Card(
-        modifier = modifier,
+        modifier = modifier.semantics(mergeDescendants = true) {},
         shape = RoundedCornerShape(16.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
@@ -890,7 +954,10 @@ private fun HomeStatCard(
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Text(text = emoji)
+                Text(
+                    text = emoji,
+                    modifier = Modifier.clearAndSetSemantics {}
+                )
             }
             Text(
                 text = value,
@@ -922,7 +989,9 @@ private fun HomeDamageRowItem(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .heightIn(min = 48.dp)
+            .clickable(onClickLabel = "Schadensdetails öffnen", onClick = onClick)
+            .semantics(mergeDescendants = true) {}
             .padding(vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
@@ -958,7 +1027,8 @@ private fun HomeToolCard(
     modifier: Modifier = Modifier
 ) {
     Card(
-        modifier = modifier.clickable(onClick = onClick),
+        onClick = onClick,
+        modifier = modifier.heightIn(min = 64.dp),
         shape = RoundedCornerShape(14.dp),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)

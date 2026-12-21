@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -36,13 +37,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MyLocation
@@ -74,7 +75,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -85,10 +85,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -97,6 +102,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavController
 import coil.compose.rememberAsyncImagePainter
 import com.google.android.gms.location.LocationServices
@@ -121,7 +127,6 @@ import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.MapEventsOverlay
 import org.osmdroid.views.overlay.Marker
 import java.util.Calendar
-import java.util.Date
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -135,9 +140,9 @@ fun NeuerSchadenScreen(
     val scope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
 
-    val savedDraft by viewModel.activeDraft.collectAsState()
-    val pinnedCoord by viewModel.pinnedLocationForNewReport.collectAsState()
-    val walkedResult by viewModel.walkedPerimeterResult.collectAsState()
+    val savedDraft by viewModel.activeDraft.collectAsStateWithLifecycle()
+    val pinnedCoord by viewModel.pinnedLocationForNewReport.collectAsStateWithLifecycle()
+    val walkedResult by viewModel.walkedPerimeterResult.collectAsStateWithLifecycle()
 
     var draftDismissed by remember { mutableStateOf(false) }
 
@@ -338,7 +343,8 @@ fun NeuerSchadenScreen(
             Text(
                 text = "Neuen Wildschaden melden",
                 style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.semantics { heading() }
             )
             Text(
                 text = "Erfasse Schadensart, Tierart und Fundort für Jagdpächter und Gemeinde",
@@ -448,12 +454,14 @@ fun NeuerSchadenScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             OutlinedButton(
                                 onClick = { showCameraXViewfinder = true },
                                 modifier = Modifier
                                     .weight(1f)
+                                    .heightIn(min = 48.dp)
                                     .testTag("retake_camerax_button")
                             ) {
                                 Icon(
@@ -465,12 +473,13 @@ fun NeuerSchadenScreen(
                                 Text("Neues Foto (CameraX)")
                             }
                             OutlinedButton(
-                                onClick = { photoUri?.let { runAiAnalysisOnPhoto(it) } }
+                                onClick = { photoUri?.let { runAiAnalysisOnPhoto(it) } },
+                                modifier = Modifier.heightIn(min = 48.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Refresh,
-                                    contentDescription = "Erneut analysieren",
-                                    modifier = Modifier.size(16.dp)
+                                    contentDescription = "Foto mit KI erneut analysieren",
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                             IconButton(
@@ -498,6 +507,7 @@ fun NeuerSchadenScreen(
                         onClick = { showCameraXViewfinder = true },
                         modifier = Modifier
                             .weight(1.3f)
+                            .heightIn(min = 48.dp)
                             .testTag("camera_capture_button")
                     ) {
                         Icon(imageVector = Icons.Filled.CameraAlt, contentDescription = null)
@@ -508,6 +518,7 @@ fun NeuerSchadenScreen(
                         onClick = { galleryLauncher.launch("image/*") },
                         modifier = Modifier
                             .weight(1f)
+                            .heightIn(min = 48.dp)
                             .testTag("gallery_picker_button")
                     ) {
                         Icon(imageVector = Icons.Filled.PhotoLibrary, contentDescription = null)
@@ -519,7 +530,11 @@ fun NeuerSchadenScreen(
 
             if (isAnalyzingPhoto) {
                 Card(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics(mergeDescendants = true) {
+                            liveRegion = LiveRegionMode.Polite
+                        },
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
                     )
@@ -552,7 +567,8 @@ fun NeuerSchadenScreen(
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("ai_analysis_result_card"),
+                        .testTag("ai_analysis_result_card")
+                        .semantics { liveRegion = LiveRegionMode.Polite },
                     colors = CardDefaults.cardColors(
                         containerColor = if (ai.isFromCloudAi) BadgeGreenBg else BadgeOrangeBg
                     )
@@ -814,27 +830,8 @@ fun NeuerSchadenScreen(
             if (showMapPicker) {
                 val lifecycleOwner = LocalLifecycleOwner.current
                 var pickerMapView by remember { mutableStateOf<MapView?>(null) }
-
-                DisposableEffect(lifecycleOwner, pickerMapView) {
-                    val map = pickerMapView ?: return@DisposableEffect onDispose {}
-                    val observer = LifecycleEventObserver { _, event ->
-                        when (event) {
-                            Lifecycle.Event.ON_RESUME -> map.onResume()
-                            Lifecycle.Event.ON_PAUSE -> map.onPause()
-                            else -> Unit
-                        }
-                    }
-                    lifecycleOwner.lifecycle.addObserver(observer)
-                    onDispose {
-                        lifecycleOwner.lifecycle.removeObserver(observer)
-                        map.onPause()
-                        map.onDetach()
-                    }
-                }
-
-                LaunchedEffect(pickerMapView, latitude, longitude) {
-                    val map = pickerMapView ?: return@LaunchedEffect
-                    map.overlays.clear()
+                val pickerMarker = remember(pickerMapView) {
+                    val map = pickerMapView ?: return@remember null
                     val receiver = object : MapEventsReceiver {
                         override fun singleTapConfirmedHelper(p: GeoPoint?): Boolean {
                             if (p != null) {
@@ -855,16 +852,43 @@ fun NeuerSchadenScreen(
 
                         override fun longPressHelper(p: GeoPoint?): Boolean = false
                     }
+                    map.overlays.clear()
                     map.overlays.add(MapEventsOverlay(receiver))
+                    Marker(map).apply {
+                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                        title = "Fundort"
+                    }
+                }
+
+                DisposableEffect(lifecycleOwner, pickerMapView) {
+                    val map = pickerMapView ?: return@DisposableEffect onDispose {}
+                    val observer = LifecycleEventObserver { _, event ->
+                        when (event) {
+                            Lifecycle.Event.ON_RESUME -> map.onResume()
+                            Lifecycle.Event.ON_PAUSE -> map.onPause()
+                            else -> Unit
+                        }
+                    }
+                    lifecycleOwner.lifecycle.addObserver(observer)
+                    onDispose {
+                        lifecycleOwner.lifecycle.removeObserver(observer)
+                        map.onPause()
+                        map.onDetach()
+                    }
+                }
+
+                LaunchedEffect(pickerMapView, pickerMarker, latitude, longitude) {
+                    val map = pickerMapView ?: return@LaunchedEffect
+                    val marker = pickerMarker ?: return@LaunchedEffect
                     val lat = latitude
                     val lon = longitude
                     if (lat != null && lon != null) {
-                        val marker = Marker(map).apply {
-                            position = GeoPoint(lat, lon)
-                            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
-                            title = "Fundort"
+                        marker.position = GeoPoint(lat, lon)
+                        if (!map.overlays.contains(marker)) {
+                            map.overlays.add(marker)
                         }
-                        map.overlays.add(marker)
+                    } else {
+                        map.overlays.remove(marker)
                     }
                     map.invalidate()
                 }
@@ -914,7 +938,12 @@ fun NeuerSchadenScreen(
                         cal.get(Calendar.DAY_OF_MONTH)
                     ).show()
                 },
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .semantics {
+                        contentDescription = "Feststellungsdatum wählen, aktuell $formattedDate"
+                    }
             ) {
                 Icon(imageVector = Icons.Filled.CalendarMonth, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
@@ -940,7 +969,9 @@ fun NeuerSchadenScreen(
                 Switch(
                     checked = addCalculation,
                     onCheckedChange = { addCalculation = it },
-                    modifier = Modifier.testTag("calculation_switch")
+                    modifier = Modifier
+                        .testTag("calculation_switch")
+                        .semantics { contentDescription = "Kostenschätzung beifügen" }
                 )
             }
 
@@ -976,7 +1007,10 @@ fun NeuerSchadenScreen(
                                 )
                             }
                             IconButton(onClick = { viewModel.clearWalkedPerimeter() }) {
-                                Icon(imageVector = Icons.Filled.Close, contentDescription = "Löschen")
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Übernommenen GPS-Radius entfernen"
+                                )
                             }
                         }
                     }
@@ -1011,9 +1045,8 @@ fun NeuerSchadenScreen(
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold
                     )
-                    val severityOptions = remember { listOf("Gering", "Mittel", "Schwer") }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        severityOptions.forEach { sev ->
+                        RegionalMarketConstants.GRASS_SEVERITIES.forEach { sev ->
                             FilterChip(
                                 selected = inputSeverity == sev,
                                 onClick = { inputSeverity = sev },
@@ -1064,12 +1097,19 @@ fun NeuerSchadenScreen(
                         value = inputLossIntensity,
                         onValueChange = { inputLossIntensity = it },
                         valueRange = 10f..100f,
-                        steps = 8
+                        steps = 8,
+                        modifier = Modifier.semantics {
+                            contentDescription = "Ertragsminderung ${inputLossIntensity.toInt()} Prozent"
+                        }
                     )
                 }
 
                 Card(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics(mergeDescendants = true) {
+                            liveRegion = LiveRegionMode.Polite
+                        },
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.primaryContainer
                     )
@@ -1102,7 +1142,8 @@ fun NeuerSchadenScreen(
                 text = "Bitte fülle alle Pflichtfelder (*) aus (Tierart, Schadensart, Ort).",
                 color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodySmall,
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
             )
         }
 
@@ -1141,6 +1182,7 @@ fun NeuerSchadenScreen(
                 },
                 modifier = Modifier
                     .weight(1f)
+                    .heightIn(min = 48.dp)
                     .testTag("save_draft_button")
             ) {
                 Icon(imageVector = Icons.Filled.Save, contentDescription = null)
@@ -1177,6 +1219,7 @@ fun NeuerSchadenScreen(
                 ),
                 modifier = Modifier
                     .weight(1.5f)
+                    .heightIn(min = 48.dp)
                     .testTag("submit_report_button")
             ) {
                 Icon(imageVector = Icons.Filled.CheckCircle, contentDescription = null)
@@ -1224,7 +1267,8 @@ private fun SectionCard(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.semantics { heading() }
                 )
                 if (subtitle != null) {
                     Text(
@@ -1248,7 +1292,7 @@ fun SuccessFeedbackDialog(
     onDismiss: () -> Unit
 ) {
     val transition = rememberInfiniteTransition(label = "pulse")
-    val pulseScale by transition.animateFloat(
+    val pulseScaleState = transition.animateFloat(
         initialValue = 0.92f,
         targetValue = 1.08f,
         animationSpec = infiniteRepeatable(
@@ -1265,14 +1309,18 @@ fun SuccessFeedbackDialog(
             Box(
                 modifier = Modifier
                     .size(64.dp)
-                    .scale(pulseScale)
+                    .graphicsLayer {
+                        val s = pulseScaleState.value
+                        scaleX = s
+                        scaleY = s
+                    }
                     .clip(CircleShape)
                     .background(BadgeGreenBg),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Filled.CheckCircle,
-                    contentDescription = "Erfolg",
+                    contentDescription = "Meldung erfolgreich gespeichert",
                     tint = BadgeGreenText,
                     modifier = Modifier.size(38.dp)
                 )

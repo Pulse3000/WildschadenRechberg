@@ -9,8 +9,17 @@
 GEMINI_API_KEY=YOUR_GEMINI_API_KEY
 
 # Optional: Gemini Modellname & Basis-URL
-GEMINI_MODEL=gemini-3.5-flash
+GEMINI_MODEL=gemini-4-hydrogen
 GEMINI_BASE_URL=https://generativelanguage.googleapis.com/
+
+# Optional: Google Maps Platform API-Key für Maps SDK for Android (Satellit / Hybrid / Gelände)
+# Ohne Key bleibt die Offline-Revierkarte (OSMDroid) als Standard aktiv.
+# Prototyping ohne Cloud-Abrechnung (Maps Demo Key):
+#   https://mapsplatform.google.com/maps-demo-key?utm_campaign=gmp_git_agentskills_v1
+# Produktion (Google Cloud Console, Key auf Android-Paketname de.wildschaden.rechberg, SHA-1 & Maps SDK for Android einschränken):
+#   https://console.cloud.google.com/google/maps-apis/credentials?utm_campaign=gmp_git_agentskills_v1
+#   https://docs.cloud.google.com/api-keys/docs/add-restrictions-api-keys?utm_campaign=gmp_git_agentskills_v1
+GOOGLE_MAPS_API_KEY=YOUR_GOOGLE_MAPS_API_KEY
 
 # Optional: OpenWeatherMap API-Key für Live-Wetterdaten bei Schadensmeldungen
 # (Fällt ohne Key automatisch auf die schlüsselfreie Open-Meteo-API zurück)

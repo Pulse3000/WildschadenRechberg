@@ -34,10 +34,14 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         buildConfigField("String", "GEMINI_API_KEY", "\"${localConfigValue("GEMINI_API_KEY", "")}\"")
-        buildConfigField("String", "GEMINI_MODEL", "\"${localConfigValue("GEMINI_MODEL", "gemini-3.5-flash")}\"")
+        buildConfigField("String", "GEMINI_MODEL", "\"${localConfigValue("GEMINI_MODEL", "gemini-4-hydrogen")}\"")
         buildConfigField("String", "GEMINI_BASE_URL", "\"${localConfigValue("GEMINI_BASE_URL", "https://generativelanguage.googleapis.com/")}\"")
         buildConfigField("String", "OPENWEATHERMAP_API_KEY", "\"${localConfigValue("OPENWEATHERMAP_API_KEY", "")}\"")
         buildConfigField("String", "TUYA_API_KEY", "\"${localConfigValue("TUYA_API_KEY", "")}\"")
+
+        val googleMapsApiKey = localConfigValue("GOOGLE_MAPS_API_KEY", "")
+        buildConfigField("String", "GOOGLE_MAPS_API_KEY", "\"$googleMapsApiKey\"")
+        manifestPlaceholders["GOOGLE_MAPS_API_KEY"] = googleMapsApiKey
 
         buildConfigField("double", "DEFAULT_LATITUDE", "48.7981")
         buildConfigField("double", "DEFAULT_LONGITUDE", "9.7231")
@@ -117,6 +121,8 @@ dependencies {
     implementation(libs.okhttp.logging)
 
     implementation(libs.play.services.location)
+    implementation(libs.play.services.maps)
+    implementation(libs.maps.compose)
     implementation(libs.osmdroid)
 
     testImplementation(libs.junit)

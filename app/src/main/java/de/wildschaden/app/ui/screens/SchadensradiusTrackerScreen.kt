@@ -60,11 +60,16 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -99,6 +104,18 @@ import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polygon
 import org.osmdroid.views.overlay.Polyline
 import java.util.Locale
+
+private const val MAX_AUTO_TRACK_ACCURACY_METERS = 35f
+private const val MIN_WAYPOINT_DISTANCE_METERS = 2.2
+
+private class TrackerMapOverlays(
+    val eventsOverlay: MapEventsOverlay,
+    val polygon: Polygon,
+    val polyline: Polyline,
+    val centroidMarker: Marker,
+    val userMarker: Marker,
+    val waypointMarkers: MutableList<Marker> = mutableListOf()
+)
 
 @OptIn(ExperimentalLayoutApi::class)
 @SuppressLint("MissingPermission")
@@ -139,8 +156,37 @@ fun SchadensradiusTrackerScreen(
     var mapInstance by remember { mutableStateOf<MapView?>(null) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
+    var isLifecycleResumed by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
+
+    val waypointsSnapshot by remember {
+        derivedStateOf { waypoints.toList() }
+    }
     val calculationResult by remember {
-        derivedStateOf { PerimeterGeometry.calculateFromGeoPoints(waypoints.toList()) }
+        derivedStateOf { PerimeterGeometry.calculateFromGeoPoints(waypointsSnapshot) }
+    }
+
+    val latestIsTracking by rememberUpdatedState(isTracking)
+    val latestIsPaused by rememberUpdatedState(isPaused)
+    val latestIsSimulating by rememberUpdatedState(isSimulating)
+    val latestFollowUser by rememberUpdatedState(followUser)
+    val latestManualPinMode by rememberUpdatedState(manualPinMode)
+    val latestMapInstance by rememberUpdatedState(mapInstance)
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> isLifecycleResumed = true
+                Lifecycle.Event.ON_PAUSE,
+                Lifecycle.Event.ON_STOP -> isLifecycleResumed = false
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
     }
 
     DisposableEffect(lifecycleOwner, mapInstance) {
@@ -172,37 +218,47 @@ fun SchadensradiusTrackerScreen(
         }
     }
 
-    // Live GPS Location Stream while screen is active
-    DisposableEffect(hasLocationPermission, isTracking, isPaused) {
+    // Lifecycle-aware GPS stream: pauses automatically on ON_PAUSE/ON_STOP unless actively tracking
+    val isActivelyTracking = isTracking && !isPaused && !isSimulating
+    val shouldCollectLocation = hasLocationPermission && (isLifecycleResumed || isActivelyTracking)
+
+    DisposableEffect(shouldCollectLocation) {
+        if (!shouldCollectLocation) {
+            return@DisposableEffect onDispose {}
+        }
+
         val fusedClient = LocationServices.getFusedLocationProviderClient(context)
         val callback = object : LocationCallback() {
             override fun onLocationResult(result: LocationResult) {
                 val loc = result.lastLocation ?: return
+                val accuracy = if (loc.hasAccuracy()) loc.accuracy else null
                 val pt = GeoPoint(loc.latitude, loc.longitude)
                 currentLocation = pt
-                gpsAccuracy = if (loc.hasAccuracy()) loc.accuracy else null
+                gpsAccuracy = accuracy
 
-                if (followUser && !manualPinMode) {
-                    mapInstance?.controller?.animateTo(pt)
+                if (latestFollowUser && !latestManualPinMode) {
+                    latestMapInstance?.controller?.animateTo(pt)
                 }
 
-                if (isTracking && !isPaused && !isSimulating) {
-                    val lastPt = waypoints.lastOrNull()
-                    if (lastPt == null || lastPt.distanceToAsDouble(pt) >= 2.2) {
-                        waypoints.add(pt)
+                if (latestIsTracking && !latestIsPaused && !latestIsSimulating) {
+                    // Ignore wildly inaccurate GPS fixes (> 35m) during automatic perimeter tracking
+                    val isAccurateEnough = accuracy == null || accuracy <= MAX_AUTO_TRACK_ACCURACY_METERS
+                    if (isAccurateEnough) {
+                        val lastPt = waypoints.lastOrNull()
+                        if (lastPt == null || lastPt.distanceToAsDouble(pt) >= MIN_WAYPOINT_DISTANCE_METERS) {
+                            waypoints.add(pt)
+                        }
                     }
                 }
             }
         }
 
-        if (hasLocationPermission) {
-            runCatching {
-                val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1500L)
-                    .setMinUpdateIntervalMillis(800L)
-                    .setMinUpdateDistanceMeters(1.5f)
-                    .build()
-                fusedClient.requestLocationUpdates(request, callback, Looper.getMainLooper())
-            }
+        runCatching {
+            val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1500L)
+                .setMinUpdateIntervalMillis(800L)
+                .setMinUpdateDistanceMeters(1.5f)
+                .build()
+            fusedClient.requestLocationUpdates(request, callback, Looper.getMainLooper())
         }
 
         onDispose {
@@ -210,14 +266,12 @@ fun SchadensradiusTrackerScreen(
         }
     }
 
-    // Update map overlays whenever waypoints or currentLocation change
-    LaunchedEffect(waypoints.toList(), currentLocation, manualPinMode) {
-        val map = mapInstance ?: return@LaunchedEffect
-        map.overlays.clear()
-
+    // Create persistent overlay instances once per MapView to avoid redundant overlay rebuilds
+    val mapOverlays = remember(mapInstance) {
+        val map = mapInstance ?: return@remember null
         val receiver = object : MapEventsReceiver {
             override fun singleTapConfirmedHelper(p: GeoPoint?): Boolean {
-                if (p != null && manualPinMode) {
+                if (p != null && latestManualPinMode) {
                     waypoints.add(p)
                     Toast.makeText(context, "Eckpunkt manuell hinzugefügt", Toast.LENGTH_SHORT).show()
                     return true
@@ -234,60 +288,125 @@ fun SchadensradiusTrackerScreen(
                 return false
             }
         }
-        map.overlays.add(MapEventsOverlay(receiver))
+        val eventsOverlay = MapEventsOverlay(receiver)
+        val polygon = Polygon().apply {
+            fillPaint.color = 0x4400805F
+            outlinePaint.color = 0xFF00805F.toInt()
+            outlinePaint.strokeWidth = 6f
+        }
+        val polyline = Polyline().apply {
+            outlinePaint.color = 0xFFF47920.toInt()
+            outlinePaint.strokeWidth = 6f
+        }
+        val centroidMarker = Marker(map).apply {
+            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+            title = "Zentrum & Radius"
+        }
+        val userMarker = Marker(map).apply {
+            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+            title = "Mein Standort"
+        }
+        map.overlays.clear()
+        map.overlays.add(eventsOverlay)
+        TrackerMapOverlays(
+            eventsOverlay = eventsOverlay,
+            polygon = polygon,
+            polyline = polyline,
+            centroidMarker = centroidMarker,
+            userMarker = userMarker
+        )
+    }
 
-        if (waypoints.size >= 3) {
-            val polygon = Polygon().apply {
-                points = waypoints.toList() + waypoints.first()
-                fillPaint.color = 0x4400805F
-                outlinePaint.color = 0xFF00805F.toInt()
-                outlinePaint.strokeWidth = 6f
-                title = String.format(
-                    Locale.GERMANY,
-                    "Fläche: %.1f m² • Ø Radius: %.1f m",
-                    calculationResult.areaM2,
-                    calculationResult.radiusM
-                )
+    // Update user location marker in place without rebuilding polygon or waypoint markers
+    LaunchedEffect(mapInstance, mapOverlays, currentLocation) {
+        val map = mapInstance ?: return@LaunchedEffect
+        val overlays = mapOverlays ?: return@LaunchedEffect
+        val userPt = currentLocation
+        if (userPt != null) {
+            overlays.userMarker.position = userPt
+            if (!map.overlays.contains(overlays.userMarker)) {
+                map.overlays.add(overlays.userMarker)
             }
-            map.overlays.add(polygon)
+        } else {
+            map.overlays.remove(overlays.userMarker)
+        }
+        map.invalidate()
+    }
 
-            val centroidMarker = Marker(map).apply {
-                position = GeoPoint(calculationResult.centerLat, calculationResult.centerLon)
-                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
-                title = "Zentrum & Radius"
-                snippet = String.format(
-                    Locale.GERMANY,
-                    "%,.1f m² • Ø %.1f m",
-                    calculationResult.areaM2,
-                    calculationResult.radiusM
-                )
+    // Incrementally update polygon/polyline/centroid and waypoint markers only when waypoints change
+    LaunchedEffect(mapInstance, mapOverlays, waypointsSnapshot) {
+        val map = mapInstance ?: return@LaunchedEffect
+        val overlays = mapOverlays ?: return@LaunchedEffect
+        val pts = waypointsSnapshot
+        val calc = calculationResult
+
+        if (pts.size >= 3) {
+            overlays.polygon.points = pts + pts.first()
+            overlays.polygon.title = String.format(
+                Locale.GERMANY,
+                "Fläche: %.1f m² • Ø Radius: %.1f m",
+                calc.areaM2,
+                calc.radiusM
+            )
+            if (!map.overlays.contains(overlays.polygon)) {
+                map.overlays.add(1.coerceAtMost(map.overlays.size), overlays.polygon)
             }
-            map.overlays.add(centroidMarker)
-        } else if (waypoints.size >= 2) {
-            val polyline = Polyline().apply {
-                setPoints(waypoints.toList())
-                outlinePaint.color = 0xFFF47920.toInt()
-                outlinePaint.strokeWidth = 6f
+            map.overlays.remove(overlays.polyline)
+
+            overlays.centroidMarker.position = GeoPoint(calc.centerLat, calc.centerLon)
+            overlays.centroidMarker.snippet = String.format(
+                Locale.GERMANY,
+                "%,.1f m² • Ø %.1f m",
+                calc.areaM2,
+                calc.radiusM
+            )
+            if (!map.overlays.contains(overlays.centroidMarker)) {
+                val userIdx = map.overlays.indexOf(overlays.userMarker)
+                if (userIdx >= 0) {
+                    map.overlays.add(userIdx, overlays.centroidMarker)
+                } else {
+                    map.overlays.add(overlays.centroidMarker)
+                }
             }
-            map.overlays.add(polyline)
+        } else if (pts.size >= 2) {
+            map.overlays.remove(overlays.polygon)
+            map.overlays.remove(overlays.centroidMarker)
+            overlays.polyline.setPoints(pts)
+            if (!map.overlays.contains(overlays.polyline)) {
+                map.overlays.add(1.coerceAtMost(map.overlays.size), overlays.polyline)
+            }
+        } else {
+            map.overlays.remove(overlays.polygon)
+            map.overlays.remove(overlays.polyline)
+            map.overlays.remove(overlays.centroidMarker)
         }
 
-        waypoints.forEachIndexed { idx, pt ->
-            val wpMarker = Marker(map).apply {
-                position = pt
-                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
-                title = "Eckpunkt #${idx + 1}"
-            }
-            map.overlays.add(wpMarker)
+        val existingMarkers = overlays.waypointMarkers
+        while (existingMarkers.size > pts.size) {
+            val removed = existingMarkers.removeAt(existingMarkers.lastIndex)
+            map.overlays.remove(removed)
         }
-
-        currentLocation?.let { userPt ->
-            val meMarker = Marker(map).apply {
-                position = userPt
-                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                title = "Mein Standort"
+        pts.forEachIndexed { idx, pt ->
+            if (idx < existingMarkers.size) {
+                val marker = existingMarkers[idx]
+                if (marker.position != pt) {
+                    marker.position = pt
+                }
+                marker.title = "Eckpunkt #${idx + 1}"
+            } else {
+                val marker = Marker(map).apply {
+                    position = pt
+                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                    title = "Eckpunkt #${idx + 1}"
+                }
+                existingMarkers.add(marker)
+                val userIdx = map.overlays.indexOf(overlays.userMarker)
+                if (userIdx >= 0) {
+                    map.overlays.add(userIdx, marker)
+                } else {
+                    map.overlays.add(marker)
+                }
             }
-            map.overlays.add(meMarker)
         }
 
         map.invalidate()
@@ -310,7 +429,8 @@ fun SchadensradiusTrackerScreen(
                 Text(
                     text = "Schadensradius ablaufen",
                     style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.semantics { heading() }
                 )
                 Text(
                     text = "GPS Mapping & Perimeter-Vermessung",
@@ -324,7 +444,11 @@ fun SchadensradiusTrackerScreen(
                 isTracking -> Triple("Ablaufen aktiv", BadgeGreenBg, BadgeGreenText)
                 else -> Triple("Bereit", MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Surface(shape = RoundedCornerShape(10.dp), color = badgeBg) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = badgeBg,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+            ) {
                 Text(
                     text = badgeText,
                     color = badgeFg,
@@ -447,7 +571,8 @@ fun SchadensradiusTrackerScreen(
                     val quality = when {
                         acc <= 6f -> "Exzellent"
                         acc <= 15f -> "Gut"
-                        else -> "Schwach"
+                        acc <= MAX_AUTO_TRACK_ACCURACY_METERS -> "Mäßig"
+                        else -> "Zu ungenau (>35m ignoriert)"
                     }
                     String.format(Locale.GERMANY, "GPS: ±%.1f m (%s)", acc, quality)
                 } ?: if (manualPinMode) {
@@ -479,7 +604,9 @@ fun SchadensradiusTrackerScreen(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Card(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics(mergeDescendants = true) {},
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.primaryContainer
                 )
@@ -511,7 +638,9 @@ fun SchadensradiusTrackerScreen(
             }
 
             Card(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics(mergeDescendants = true) {},
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.secondaryContainer
                 )
@@ -839,6 +968,7 @@ private fun MetricRow(label: String, value: String) {
                 MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                 RoundedCornerShape(8.dp)
             )
+            .semantics(mergeDescendants = true) {}
             .padding(horizontal = 10.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.SpaceBetween
     ) {

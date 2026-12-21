@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -35,11 +36,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -63,6 +70,8 @@ fun DamageCalculatorCard(
     var grassSeverity by remember { mutableStateOf("Mittel") }
     var lossIntensity by remember { mutableFloatStateOf(50f) }
 
+    val latestOnCalculationChanged by rememberUpdatedState(onCalculationChanged)
+
     LaunchedEffect(initialAreaSqm) {
         if (initialAreaSqm != null && initialAreaSqm > 0.0) {
             areaInput = String.format(Locale.US, "%.1f", initialAreaSqm)
@@ -78,9 +87,12 @@ fun DamageCalculatorCard(
             grassSeverity = grassSeverity
         )
     }
+    val formattedEstimatedLoss = remember(estimatedLoss) {
+        String.format(Locale.GERMANY, "%,.2f €", estimatedLoss)
+    }
 
     LaunchedEffect(estimatedLoss) {
-        onCalculationChanged?.invoke(estimatedLoss)
+        latestOnCalculationChanged?.invoke(estimatedLoss)
     }
 
     Column(
@@ -92,7 +104,10 @@ fun DamageCalculatorCard(
         Card(
             modifier = Modifier
                 .fillMaxWidth()
-                .testTag("calculator_result_card"),
+                .testTag("calculator_result_card")
+                .semantics(mergeDescendants = true) {
+                    liveRegion = LiveRegionMode.Polite
+                },
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
         ) {
             Column(
@@ -119,7 +134,7 @@ fun DamageCalculatorCard(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = String.format(Locale.GERMANY, "%,.2f €", estimatedLoss),
+                        text = formattedEstimatedLoss,
                         style = MaterialTheme.typography.headlineMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary,
@@ -138,7 +153,8 @@ fun DamageCalculatorCard(
         Text(
             text = "Fruchtart / Schadensbereich wählen",
             style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.semantics { heading() }
         )
 
         Box(modifier = Modifier.fillMaxWidth()) {
@@ -209,12 +225,13 @@ fun DamageCalculatorCard(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(44.dp)
+                                    .heightIn(min = 48.dp)
                                     .selectable(
                                         selected = (level == grassSeverity),
                                         onClick = { grassSeverity = level },
                                         role = Role.RadioButton
-                                    ),
+                                    )
+                                    .padding(vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 RadioButton(
@@ -269,7 +286,11 @@ fun DamageCalculatorCard(
                         onValueChange = { lossIntensity = it },
                         valueRange = 10f..100f,
                         steps = 8,
-                        modifier = Modifier.testTag("loss_slider")
+                        modifier = Modifier
+                            .testTag("loss_slider")
+                            .semantics {
+                                contentDescription = "Ertragsminderung ${lossIntensity.toInt()} Prozent"
+                            }
                     )
                 }
             }

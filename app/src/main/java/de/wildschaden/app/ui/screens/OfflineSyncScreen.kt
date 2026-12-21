@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -30,10 +31,11 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -43,11 +45,19 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import de.wildschaden.app.R
+import de.wildschaden.app.domain.BackupExporter
 import de.wildschaden.app.map.OsmCacheManager
 import de.wildschaden.app.ui.theme.BadgeGreenBg
 import de.wildschaden.app.ui.theme.BadgeGreenText
@@ -69,9 +79,11 @@ fun OfflineSyncScreen(viewModel: MainViewModel) {
     val coroutineScope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
 
-    val settings by viewModel.adminSettings.collectAsState()
-    val reports by viewModel.allReports.collectAsState()
-    val activeDraft by viewModel.activeDraft.collectAsState()
+    val settings by viewModel.adminSettings.collectAsStateWithLifecycle()
+    val reports by viewModel.allReports.collectAsStateWithLifecycle()
+    val activeDraft by viewModel.activeDraft.collectAsStateWithLifecycle()
+    val sightings by viewModel.allSightings.collectAsStateWithLifecycle()
+    val harvests by viewModel.allHarvests.collectAsStateWithLifecycle()
 
     var isSyncing by remember { mutableStateOf(false) }
     var syncStatusMessage by remember { mutableStateOf("Alle Daten sind synchronisiert") }
@@ -84,6 +96,14 @@ fun OfflineSyncScreen(viewModel: MainViewModel) {
     var mapPreloadTotal by remember { mutableIntStateOf(100) }
     var mapStatusMessage by remember {
         mutableStateOf("Kartenkacheln werden bei Anzeige automatisch gecacht")
+    }
+    var preloadMapView by remember { mutableStateOf<MapView?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            preloadMapView?.onDetach()
+            preloadMapView = null
+        }
     }
 
     suspend fun refreshStorageSizes() {
@@ -109,7 +129,8 @@ fun OfflineSyncScreen(viewModel: MainViewModel) {
         Text(
             text = "Offline-Synchronisation & Kachel-Cache",
             style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.semantics { heading() }
         )
         Text(
             text = stringResource(R.string.offline_sync_intro),
@@ -127,7 +148,12 @@ fun OfflineSyncScreen(viewModel: MainViewModel) {
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.semantics(mergeDescendants = true) {
+                        liveRegion = LiveRegionMode.Polite
+                    }
+                ) {
                     Icon(
                         imageVector = Icons.Filled.CloudDone,
                         contentDescription = null,
@@ -181,7 +207,9 @@ fun OfflineSyncScreen(viewModel: MainViewModel) {
                             refreshStorageSizes()
                         }
                     },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                 ) {
                     if (isSyncing) {
                         CircularProgressIndicator(
@@ -221,7 +249,8 @@ fun OfflineSyncScreen(viewModel: MainViewModel) {
                     Text(
                         text = "Offline-Kartenkacheln (osmdroid)",
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.semantics { heading() }
                     )
                 }
 
@@ -235,7 +264,8 @@ fun OfflineSyncScreen(viewModel: MainViewModel) {
                     text = mapStatusMessage,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.primary
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                 )
 
                 if (isPreloadingMap) {
@@ -272,11 +302,14 @@ fun OfflineSyncScreen(viewModel: MainViewModel) {
                         )
                     }
                     var offlineTest by remember { mutableStateOf(OsmCacheManager.isOfflineTestMode) }
-                    androidx.compose.material3.Switch(
+                    Switch(
                         checked = offlineTest,
                         onCheckedChange = { enabled ->
                             offlineTest = enabled
                             OsmCacheManager.isOfflineTestMode = enabled
+                        },
+                        modifier = Modifier.semantics {
+                            contentDescription = "Offline-Karten-Testmodus"
                         }
                     )
                 }
@@ -293,17 +326,23 @@ fun OfflineSyncScreen(viewModel: MainViewModel) {
                             mapPreloadTotal = 100
                             mapStatusMessage = "Kartenkacheln für Rechberg werden vorab gespeichert..."
 
-                            val dummyMapView = MapView(context).apply {
+                            preloadMapView?.onDetach()
+                            val tempMapView = MapView(context).apply {
                                 OsmCacheManager.configureMapView(this)
                             }
+                            preloadMapView = tempMapView
                             OsmCacheManager.preloadRechbergArea(
                                 context = context,
-                                mapView = dummyMapView,
+                                mapView = tempMapView,
                                 onProgress = { current, total ->
                                     mapPreloadProgress = current
                                     mapPreloadTotal = total
                                 },
                                 onComplete = { success ->
+                                    tempMapView.onDetach()
+                                    if (preloadMapView === tempMapView) {
+                                        preloadMapView = null
+                                    }
                                     isPreloadingMap = false
                                     mapStatusMessage = if (success) {
                                         "✅ Rechberg-Kartenkacheln erfolgreich für Offline-Nutzung gespeichert!"
@@ -314,7 +353,9 @@ fun OfflineSyncScreen(viewModel: MainViewModel) {
                                 }
                             )
                         },
-                        modifier = Modifier.weight(1.3f)
+                        modifier = Modifier
+                            .weight(1.3f)
+                            .heightIn(min = 48.dp)
                     ) {
                         Icon(imageVector = Icons.Filled.Download, contentDescription = null)
                         Spacer(modifier = Modifier.width(6.dp))
@@ -332,7 +373,9 @@ fun OfflineSyncScreen(viewModel: MainViewModel) {
                                 refreshStorageSizes()
                             }
                         },
-                        modifier = Modifier.weight(0.9f)
+                        modifier = Modifier
+                            .weight(0.9f)
+                            .heightIn(min = 48.dp)
                     ) {
                         Icon(imageVector = Icons.Filled.DeleteOutline, contentDescription = null)
                         Spacer(modifier = Modifier.width(4.dp))
@@ -350,25 +393,27 @@ fun OfflineSyncScreen(viewModel: MainViewModel) {
                     refreshStorageSizes()
                 }
             },
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
         ) {
             Icon(imageVector = Icons.Filled.DeleteOutline, contentDescription = null)
             Spacer(modifier = Modifier.width(8.dp))
             Text("Lokalen Schadensbilder-Cache leeren")
         }
 
-        val sightings by viewModel.allSightings.collectAsState()
-        val harvests by viewModel.allHarvests.collectAsState()
         OutlinedButton(
             onClick = {
-                de.wildschaden.app.domain.BackupExporter.shareBackupJson(
+                BackupExporter.shareBackupJson(
                     context = context,
                     reports = reports,
                     sightings = sightings,
                     harvests = harvests
                 )
             },
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
         ) {
             Icon(imageVector = Icons.Filled.Download, contentDescription = null)
             Spacer(modifier = Modifier.width(8.dp))
@@ -395,7 +440,8 @@ fun OfflineSyncScreen(viewModel: MainViewModel) {
                     Text(
                         text = "Netzwerkdiagnose (Gemarkung Rechberg)",
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.semantics { heading() }
                     )
                 }
 
@@ -427,7 +473,9 @@ fun OfflineSyncScreen(viewModel: MainViewModel) {
 @Composable
 private fun SyncMetricRow(label: String, value: String) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) {},
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Text(
@@ -447,11 +495,13 @@ private fun SyncMetricRow(label: String, value: String) {
 private fun DiagnosticZoneRow(
     zone: String,
     status: String,
-    bg: androidx.compose.ui.graphics.Color,
-    fg: androidx.compose.ui.graphics.Color
+    bg: Color,
+    fg: Color
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) {},
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {

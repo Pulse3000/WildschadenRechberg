@@ -1,6 +1,5 @@
 package de.wildschaden.app.ui.components
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -15,8 +14,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -52,6 +55,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -59,6 +63,13 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -107,10 +118,16 @@ fun DamageDetailDialog(
             DamageCalculator.calculateEstimatedLoss(localCrop, area, localIntensity, localSeverity)
         }
     }
+    val formattedEstimate = remember(calculatedEstimate) {
+        String.format(Locale.GERMANY, "%,.2f €", calculatedEstimate)
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
         Surface(
             modifier = Modifier
@@ -123,13 +140,14 @@ fun DamageDetailDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(MaterialTheme.colorScheme.primaryContainer)
+                        .statusBarsPadding()
                         .padding(horizontal = 8.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(onClick = onDismiss) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Schließen",
+                            contentDescription = "Schadensdetails schließen",
                             tint = MaterialTheme.colorScheme.onPrimaryContainer
                         )
                     }
@@ -138,7 +156,9 @@ fun DamageDetailDialog(
                         text = "Schadensdetails",
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .semantics { heading() }
                     )
                     IconButton(onClick = onDeleteReport) {
                         Icon(
@@ -154,12 +174,16 @@ fun DamageDetailDialog(
                 Column(
                     modifier = Modifier
                         .weight(1f)
+                        .navigationBarsPadding()
+                        .imePadding()
                         .verticalScroll(scrollState)
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics(mergeDescendants = true) {},
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
@@ -190,7 +214,8 @@ fun DamageDetailDialog(
                             Text(
                                 text = "Bearbeitungsstatus",
                                 style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.semantics { heading() }
                             )
                             Spacer(Modifier.height(8.dp))
                             Row(
@@ -201,7 +226,13 @@ fun DamageDetailDialog(
                                     val isSelected = report.status == statusLabel
                                     Button(
                                         onClick = { onUpdateStatus(statusLabel) },
-                                        modifier = Modifier.weight(1f),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .semantics {
+                                                selected = isSelected
+                                                stateDescription = if (isSelected) "Aktiv" else "Nicht ausgewählt"
+                                            },
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
                                             contentColor = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
@@ -217,7 +248,9 @@ fun DamageDetailDialog(
 
                     // Wetterkontext
                     Card(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics(mergeDescendants = true) {},
                         colors = CardDefaults.cardColors(
                             containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f)
                         )
@@ -262,20 +295,21 @@ fun DamageDetailDialog(
                                 text = "Meldungs-Zusammenfassung",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.semantics { heading() }
                             )
                             HorizontalDivider()
 
-                            Row {
+                            Row(modifier = Modifier.semantics(mergeDescendants = true) {}) {
                                 Text("Verursacher-Wild: ", fontWeight = FontWeight.SemiBold, modifier = Modifier.width(140.dp))
                                 Text(text = report.animal, fontWeight = FontWeight.Bold)
                             }
-                            Row {
+                            Row(modifier = Modifier.semantics(mergeDescendants = true) {}) {
                                 Text("Flurstück/Lage: ", fontWeight = FontWeight.SemiBold, modifier = Modifier.width(140.dp))
                                 Text(text = report.location)
                             }
                             if (report.latitude != null && report.longitude != null) {
-                                Row {
+                                Row(modifier = Modifier.semantics(mergeDescendants = true) {}) {
                                     Text("GPS-Koordinaten: ", fontWeight = FontWeight.SemiBold, modifier = Modifier.width(140.dp))
                                     Text(
                                         text = String.format(Locale.GERMANY, "%.5f, %.5f", report.latitude, report.longitude),
@@ -284,7 +318,7 @@ fun DamageDetailDialog(
                                 }
                             }
                             if (report.followUpCount > 0) {
-                                Row {
+                                Row(modifier = Modifier.semantics(mergeDescendants = true) {}) {
                                     Text("Begutachtungen: ", fontWeight = FontWeight.SemiBold, modifier = Modifier.width(140.dp))
                                     Text(
                                         text = "${report.followUpCount} Mal erhoben",
@@ -327,7 +361,8 @@ fun DamageDetailDialog(
                                 Text(
                                     text = stringResource(R.string.map_preview_title),
                                     style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.semantics { heading() }
                                 )
                             }
                             Spacer(Modifier.height(8.dp))
@@ -335,42 +370,55 @@ fun DamageDetailDialog(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(180.dp),
+                                    .height(180.dp)
+                                    .semantics(mergeDescendants = true) {
+                                        contentDescription = "Lageplan-Vorschau für ${report.location}"
+                                    },
                                 contentAlignment = Alignment.Center
                             ) {
-                                Canvas(modifier = Modifier.fillMaxSize()) {
-                                    val gridColor = Color(0x2294A3B8)
-                                    val stepPx = 40
-                                    for (x in 0..size.width.toInt() step stepPx) {
-                                        drawLine(gridColor, Offset(x.toFloat(), 0f), Offset(x.toFloat(), size.height))
-                                    }
-                                    for (y in 0..size.height.toInt() step stepPx) {
-                                        drawLine(gridColor, Offset(0f, y.toFloat()), Offset(size.width, y.toFloat()))
-                                    }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .drawWithCache {
+                                            val gridColor = Color(0x2294A3B8)
+                                            val contourColor = Color(0x4422C55E)
+                                            val brookColor = Color(0xFF93C5FD)
+                                            val treeColor = Color(0x554ADE80)
+                                            val contourStroke = Stroke(width = 1.4f)
+                                            val brookStroke = Stroke(width = 10f)
+                                            val cX = size.width / 2f
+                                            val cY = size.height / 2f
+                                            val brookPath = Path().apply {
+                                                moveTo(0f, cY + 30f)
+                                                quadraticTo(cX * 0.5f, cY + 90f, cX, cY + 40f)
+                                                quadraticTo(cX * 1.4f, cY - 10f, size.width, cY + 20f)
+                                            }
+                                            onDrawBehind {
+                                                val stepPx = 40
+                                                for (x in 0..size.width.toInt() step stepPx) {
+                                                    drawLine(gridColor, Offset(x.toFloat(), 0f), Offset(x.toFloat(), size.height))
+                                                }
+                                                for (y in 0..size.height.toInt() step stepPx) {
+                                                    drawLine(gridColor, Offset(0f, y.toFloat()), Offset(size.width, y.toFloat()))
+                                                }
 
-                                    val contourColor = Color(0x4422C55E)
-                                    val cX = size.width / 2f
-                                    val cY = size.height / 2f
-                                    drawCircle(contourColor, radius = 150f, center = Offset(cX - 120f, cY + 10f), style = Stroke(width = 1.4f))
-                                    drawCircle(contourColor, radius = 95f, center = Offset(cX - 120f, cY + 10f), style = Stroke(width = 1.4f))
-                                    drawCircle(contourColor, radius = 45f, center = Offset(cX - 120f, cY + 10f), style = Stroke(width = 1.4f))
-                                    drawCircle(contourColor, radius = 185f, center = Offset(cX + 190f, cY - 35f), style = Stroke(width = 1.4f))
-                                    drawCircle(contourColor, radius = 110f, center = Offset(cX + 190f, cY - 35f), style = Stroke(width = 1.4f))
+                                                drawCircle(contourColor, radius = 150f, center = Offset(cX - 120f, cY + 10f), style = contourStroke)
+                                                drawCircle(contourColor, radius = 95f, center = Offset(cX - 120f, cY + 10f), style = contourStroke)
+                                                drawCircle(contourColor, radius = 45f, center = Offset(cX - 120f, cY + 10f), style = contourStroke)
+                                                drawCircle(contourColor, radius = 185f, center = Offset(cX + 190f, cY - 35f), style = contourStroke)
+                                                drawCircle(contourColor, radius = 110f, center = Offset(cX + 190f, cY - 35f), style = contourStroke)
 
-                                    val brookPath = Path().apply {
-                                        moveTo(0f, cY + 30f)
-                                        quadraticTo(cX * 0.5f, cY + 90f, cX, cY + 40f)
-                                        quadraticTo(cX * 1.4f, cY - 10f, size.width, cY + 20f)
-                                    }
-                                    drawPath(brookPath, color = Color(0xFF93C5FD), style = Stroke(width = 10f))
-                                    drawCircle(Color(0x554ADE80), radius = 28f, center = Offset(cX - 200f, cY - 40f))
-                                    drawCircle(Color(0x554ADE80), radius = 22f, center = Offset(cX - 175f, cY - 55f))
-                                }
+                                                drawPath(brookPath, color = brookColor, style = brookStroke)
+                                                drawCircle(treeColor, radius = 28f, center = Offset(cX - 200f, cY - 40f))
+                                                drawCircle(treeColor, radius = 22f, center = Offset(cX - 175f, cY - 55f))
+                                            }
+                                        }
+                                )
 
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                     Icon(
                                         imageVector = Icons.Filled.LocationOn,
-                                        contentDescription = "Schadensort",
+                                        contentDescription = null,
                                         tint = MaterialTheme.colorScheme.error,
                                         modifier = Modifier.size(38.dp)
                                     )
@@ -410,7 +458,8 @@ fun DamageDetailDialog(
                                 Text(
                                     text = "Integrierte Schadensberechnung",
                                     style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.semantics { heading() }
                                 )
                             }
                             Spacer(Modifier.height(6.dp))
@@ -427,7 +476,10 @@ fun DamageDetailDialog(
                             ) {
                                 Button(
                                     onClick = { localCategory = "Wiese" },
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .semantics { selected = localCategory == "Wiese" },
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = if (localCategory == "Wiese") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer,
                                         contentColor = if (localCategory == "Wiese") MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondaryContainer
@@ -437,7 +489,10 @@ fun DamageDetailDialog(
                                 }
                                 Button(
                                     onClick = { localCategory = "Feld" },
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .semantics { selected = localCategory == "Feld" },
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = if (localCategory == "Feld") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer,
                                         contentColor = if (localCategory == "Feld") MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondaryContainer
@@ -515,6 +570,9 @@ fun DamageDetailDialog(
                                         modifier = Modifier
                                             .weight(1f)
                                             .padding(start = 12.dp)
+                                            .semantics {
+                                                contentDescription = "Ertragsausfall ${localIntensity.toInt()} Prozent"
+                                            }
                                     )
                                 }
                             }
@@ -526,10 +584,14 @@ fun DamageDetailDialog(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column {
+                                Column(
+                                    modifier = Modifier.semantics(mergeDescendants = true) {
+                                        liveRegion = LiveRegionMode.Polite
+                                    }
+                                ) {
                                     Text("Richtsatz-Berechnung:", style = MaterialTheme.typography.bodySmall)
                                     Text(
-                                        text = String.format(Locale.GERMANY, "%,.2f €", calculatedEstimate),
+                                        text = formattedEstimate,
                                         style = MaterialTheme.typography.titleMedium,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.primary
@@ -545,7 +607,8 @@ fun DamageDetailDialog(
                                             estimatedDamage = calculatedEstimate
                                         )
                                         onSaveEstimates(updatedReport)
-                                    }
+                                    },
+                                    modifier = Modifier.heightIn(min = 48.dp)
                                 ) {
                                     Icon(imageVector = Icons.Filled.Save, contentDescription = null)
                                     Spacer(modifier = Modifier.width(4.dp))
@@ -565,18 +628,19 @@ fun DamageDetailDialog(
                                 Text(
                                     text = "Fotobeweis-Aufnahme (Tippen für Großansicht)",
                                     style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.semantics { heading() }
                                 )
                                 Spacer(Modifier.height(8.dp))
                                 Image(
                                     painter = rememberAsyncImagePainter(path),
-                                    contentDescription = "Beweismittel",
+                                    contentDescription = "Fotobeweis für ${report.type}",
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(200.dp)
                                         .background(Color.DarkGray)
-                                        .clickable { showLightbox = true }
+                                        .clickable(onClickLabel = "Großansicht öffnen") { showLightbox = true }
                                 )
                             }
                         }
@@ -588,7 +652,10 @@ fun DamageDetailDialog(
         if (showLightbox && report.photoUri != null) {
             Dialog(
                 onDismissRequest = { showLightbox = false },
-                properties = DialogProperties(usePlatformDefaultWidth = false)
+                properties = DialogProperties(
+                    usePlatformDefaultWidth = false,
+                    decorFitsSystemWindows = false
+                )
             ) {
                 Surface(modifier = Modifier.fillMaxSize(), color = Color.Black) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -602,6 +669,7 @@ fun DamageDetailDialog(
                             onClick = { showLightbox = false },
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
+                                .statusBarsPadding()
                                 .padding(16.dp)
                                 .background(Color.Black.copy(alpha = 0.6f), shape = MaterialTheme.shapes.small)
                         ) {

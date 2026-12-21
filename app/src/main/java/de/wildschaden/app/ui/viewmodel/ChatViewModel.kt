@@ -6,18 +6,24 @@ import androidx.lifecycle.viewModelScope
 import de.wildschaden.app.BuildConfig
 import de.wildschaden.app.data.remote.Content
 import de.wildschaden.app.data.remote.GeminiClient
+import de.wildschaden.app.data.remote.GeminiErrorParser
 import de.wildschaden.app.data.remote.GenerateContentRequest
 import de.wildschaden.app.data.remote.GenerationConfig
 import de.wildschaden.app.data.remote.Part
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.ResponseBody
 import java.util.Locale
 
 object HubertusExpertKnowledge {
@@ -100,9 +106,20 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     val isApiKeyConfigured: Boolean
         get() = GeminiClient.isApiKeyConfigured()
 
+    private var activeStreamJob: Job? = null
+
+    @Volatile
+    private var activeResponseBody: ResponseBody? = null
+    private var streamToken: Long = 0L
+
     fun sendMessage(text: String) {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return
+
+        // Cancel any running stream cleanly before appending a new turn
+        if (activeStreamJob?.isActive == true || _isLoading.value) {
+            cancelActiveStream(removeTrailingEmptyModelPlaceholder = true)
+        }
 
         val userMessage = Content(role = "user", parts = listOf(Part(text = trimmed)))
         val conversationSnapshot = _messages.value + userMessage
@@ -117,60 +134,58 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
+        val requestHistory = buildRequestHistory(conversationSnapshot)
+        val myToken = ++streamToken
         _isLoading.value = true
+        _messages.value = conversationSnapshot + Content(
+            role = "model",
+            parts = listOf(Part(text = ""))
+        )
 
-        viewModelScope.launch(Dispatchers.IO) {
-            withContext(Dispatchers.Main) {
-                _messages.value = _messages.value + Content(
-                    role = "model",
-                    parts = listOf(Part(text = ""))
-                )
-            }
-
+        activeStreamJob = viewModelScope.launch(Dispatchers.IO) {
+            var currentResponseBody: ResponseBody? = null
             try {
                 val request = GenerateContentRequest(
-                    contents = conversationSnapshot,
+                    contents = requestHistory,
                     systemInstruction = Content(
                         parts = listOf(Part(text = HubertusExpertKnowledge.SYSTEM_PROMPT))
                     ),
                     generationConfig = GenerationConfig(temperature = 0.4f)
                 )
 
-                val response = GeminiClient.service.generateContentStream(
-                    model = BuildConfig.GEMINI_MODEL.ifBlank { "gemini-3.5-flash" },
-                    apiKey = BuildConfig.GEMINI_API_KEY.trim(),
+                val apiKey = BuildConfig.GEMINI_API_KEY.trim()
+                val models = GeminiClient.resolveModelFallbackChain(BuildConfig.GEMINI_MODEL)
+                val response = openStreamWithModelFallback(
+                    models = models,
+                    apiKey = apiKey,
                     request = request
                 )
+                if (!isActive) {
+                    runCatching { response.close() }
+                    return@launch
+                }
+                currentResponseBody = response
+                activeResponseBody = response
 
                 val accumulated = StringBuilder()
                 var lastEmitMs = 0L
-                response.byteStream().bufferedReader().use { reader ->
-                    var line: String?
-                    while (reader.readLine().also { line = it } != null) {
-                        val currentLine = line ?: continue
-                        if (!currentLine.startsWith("data: ")) continue
-                        val payload = currentLine.substring(6).trim()
-                        if (payload == "[DONE]" || payload.isEmpty()) continue
-
-                        runCatching {
-                            val chunk = GeminiClient.json.parseToJsonElement(payload).jsonObject
-                            val parts = chunk["candidates"]?.jsonArray
-                                ?.firstOrNull()?.jsonObject
-                                ?.get("content")?.jsonObject
-                                ?.get("parts")?.jsonArray
-
-                            val chunkText = parts?.joinToString("") { el ->
-                                el.jsonObject["text"]?.jsonPrimitive?.content.orEmpty()
-                            }.orEmpty()
-
+                response.use { body ->
+                    body.byteStream().bufferedReader().use { reader ->
+                        while (isActive) {
+                            val currentLine = reader.readLine() ?: break
+                            if (!currentLine.startsWith("data:")) continue
+                            val payload = currentLine.removePrefix("data:").trim()
+                            val chunkText = extractSseDeltaText(payload)
                             if (chunkText.isNotEmpty()) {
                                 accumulated.append(chunkText)
                                 val now = System.currentTimeMillis()
-                                if (now - lastEmitMs >= 32L) {
+                                if (now - lastEmitMs >= STREAM_EMIT_INTERVAL_MS) {
                                     lastEmitMs = now
                                     val latest = accumulated.toString()
                                     withContext(Dispatchers.Main) {
-                                        replaceLastModelMessage(latest)
+                                        if (streamToken == myToken) {
+                                            replaceLastModelMessage(latest)
+                                        }
                                     }
                                 }
                             }
@@ -178,28 +193,109 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
 
-                if (accumulated.isNotEmpty()) {
-                    val finalText = accumulated.toString()
-                    withContext(Dispatchers.Main) {
-                        replaceLastModelMessage(finalText)
+                if (!isActive) return@launch
+
+                val finalText = accumulated.toString().trim()
+                val messageToShow = finalText.ifEmpty {
+                    HubertusExpertKnowledge.generateOfflineExpertAnswer(trimmed)
+                }
+                withContext(Dispatchers.Main) {
+                    if (streamToken == myToken) {
+                        replaceLastModelMessage(messageToShow)
                     }
-                } else {
-                    val fallback = HubertusExpertKnowledge.generateOfflineExpertAnswer(trimmed)
-                    withContext(Dispatchers.Main) {
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!isActive) return@launch
+                val errorInfo = GeminiErrorParser.fromThrowable(e)
+                val offlineReply = HubertusExpertKnowledge.generateOfflineExpertAnswer(trimmed)
+                val fallback = "ℹ️ *${errorInfo.userMessageDe}*\n\n$offlineReply"
+                withContext(Dispatchers.Main) {
+                    if (streamToken == myToken) {
                         replaceLastModelMessage(fallback)
                     }
                 }
-            } catch (_: Exception) {
-                val fallback = HubertusExpertKnowledge.generateOfflineExpertAnswer(trimmed)
-                withContext(Dispatchers.Main) {
-                    replaceLastModelMessage(fallback)
-                }
             } finally {
-                withContext(Dispatchers.Main) {
-                    _isLoading.value = false
+                if (activeResponseBody === currentResponseBody) {
+                    activeResponseBody = null
+                }
+                withContext(NonCancellable + Dispatchers.Main.immediate) {
+                    if (streamToken == myToken) {
+                        _isLoading.value = false
+                        activeStreamJob = null
+                    }
                 }
             }
         }
+    }
+
+    fun stopGeneration() {
+        cancelActiveStream(removeTrailingEmptyModelPlaceholder = true)
+    }
+
+    fun clearChat() {
+        cancelActiveStream(removeTrailingEmptyModelPlaceholder = false)
+        _messages.value = listOf(
+            Content(
+                role = "model",
+                parts = listOf(Part(text = HubertusExpertKnowledge.WELCOME_MESSAGE))
+            )
+        )
+    }
+
+    override fun onCleared() {
+        cancelActiveStream(removeTrailingEmptyModelPlaceholder = false)
+        super.onCleared()
+    }
+
+    private fun cancelActiveStream(removeTrailingEmptyModelPlaceholder: Boolean) {
+        streamToken++
+        val jobToCancel = activeStreamJob
+        activeStreamJob = null
+        val bodyToClose = activeResponseBody
+        activeResponseBody = null
+
+        jobToCancel?.cancel()
+        if (bodyToClose != null) {
+            GeminiClient.okHttpClient.dispatcher.executorService.execute {
+                runCatching { bodyToClose.close() }
+            }
+        }
+
+        if (removeTrailingEmptyModelPlaceholder) {
+            removeEmptyTrailingModelPlaceholder()
+        }
+        _isLoading.value = false
+    }
+
+    private suspend fun openStreamWithModelFallback(
+        models: List<String>,
+        apiKey: String,
+        request: GenerateContentRequest
+    ): ResponseBody {
+        val candidates = models.ifEmpty { GeminiClient.FALLBACK_MODELS }
+        var lastException: Exception? = null
+        for (index in candidates.indices) {
+            val model = candidates[index]
+            val hasMoreModels = index < candidates.lastIndex
+            try {
+                return GeminiClient.service.generateContentStream(
+                    model = model,
+                    apiKey = apiKey,
+                    request = request
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastException = e
+                val parsed = GeminiErrorParser.fromThrowable(e)
+                if (!parsed.isRetryableWithFallbackModel || !hasMoreModels) {
+                    throw e
+                }
+            }
+        }
+        throw lastException ?: IllegalStateException("Kein Gemini-Modell verfügbar")
     }
 
     private fun replaceLastModelMessage(text: String) {
@@ -213,13 +309,60 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun clearChat() {
-        _messages.value = listOf(
-            Content(
-                role = "model",
-                parts = listOf(Part(text = HubertusExpertKnowledge.WELCOME_MESSAGE))
-            )
-        )
-        _isLoading.value = false
+    private fun removeEmptyTrailingModelPlaceholder() {
+        val current = _messages.value
+        val last = current.lastOrNull() ?: return
+        val isEmptyModel = last.role == "model" &&
+            last.parts.all { it.text.isNullOrBlank() && it.inlineData == null }
+        if (isEmptyModel) {
+            _messages.value = current.dropLast(1)
+        }
+    }
+
+    companion object {
+        const val MAX_HISTORY_MESSAGES = 16
+        private const val STREAM_EMIT_INTERVAL_MS = 32L
+
+        internal fun buildRequestHistory(
+            messages: List<Content>,
+            maxMessages: Int = MAX_HISTORY_MESSAGES
+        ): List<Content> {
+            if (maxMessages <= 0 || messages.isEmpty()) return emptyList()
+
+            val withoutGreeting = if (
+                messages.firstOrNull()?.role == "model" &&
+                messages.firstOrNull()?.parts?.firstOrNull()?.text == HubertusExpertKnowledge.WELCOME_MESSAGE
+            ) {
+                messages.drop(1)
+            } else {
+                messages
+            }
+
+            val nonEmpty = withoutGreeting.filter { content ->
+                content.parts.any { !it.text.isNullOrBlank() || it.inlineData != null }
+            }
+
+            return nonEmpty
+                .takeLast(maxMessages)
+                .dropWhile { it.role != "user" }
+        }
+
+        internal fun extractSseDeltaText(payload: String): String {
+            if (payload == "[DONE]" || payload.isEmpty()) return ""
+            return runCatching {
+                val chunk = GeminiClient.json.parseToJsonElement(payload).jsonObject
+                val parts = chunk["candidates"]?.jsonArray
+                    ?.firstOrNull()?.jsonObject
+                    ?.get("content")?.jsonObject
+                    ?.get("parts")?.jsonArray
+
+                parts
+                    ?.filter { el -> el.jsonObject["thought"]?.jsonPrimitive?.content != "true" }
+                    ?.joinToString("") { el ->
+                        el.jsonObject["text"]?.jsonPrimitive?.content.orEmpty()
+                    }
+                    .orEmpty()
+            }.getOrDefault("")
+        }
     }
 }

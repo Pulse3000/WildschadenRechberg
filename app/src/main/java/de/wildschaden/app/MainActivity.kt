@@ -2,18 +2,23 @@ package de.wildschaden.app
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.annotation.StringRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,13 +27,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.Checklist
-import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Menu
@@ -54,6 +59,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -64,6 +70,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -93,10 +101,44 @@ import de.wildschaden.app.ui.viewmodel.ChatViewModel
 import de.wildschaden.app.ui.viewmodel.MainViewModel
 import kotlinx.coroutines.launch
 
+@Immutable
 data class DrawerItem(
     val route: String,
-    val labelRes: Int,
+    @StringRes val labelRes: Int,
     val icon: ImageVector
+)
+
+@Immutable
+private data class BottomNavItem(
+    val route: String,
+    val label: String,
+    val icon: ImageVector
+)
+
+private val AppDrawerItems: List<DrawerItem> = listOf(
+    DrawerItem("home", R.string.nav_home, Icons.Filled.Home),
+    DrawerItem("gps_tracking", R.string.nav_gps_tracking, Icons.AutoMirrored.Filled.DirectionsWalk),
+    DrawerItem("wildschaeden", R.string.nav_damages, Icons.AutoMirrored.Filled.List),
+    DrawerItem("neuer_schaden", R.string.nav_new_damage, Icons.Filled.AddCircle),
+    DrawerItem("karte", R.string.nav_map, Icons.Filled.Map),
+    DrawerItem("paechter", R.string.nav_kanban, Icons.Filled.ViewKanban),
+    DrawerItem("kalkulator", R.string.nav_calculator, Icons.Filled.Calculate),
+    DrawerItem("sichtungen", R.string.nav_sightings, Icons.Filled.Visibility),
+    DrawerItem("checklisten", R.string.nav_checklists, Icons.Filled.Checklist),
+    DrawerItem("assistent", R.string.nav_assistant, Icons.AutoMirrored.Filled.Chat),
+    DrawerItem("statistiken", R.string.nav_statistics, Icons.Filled.BarChart),
+    DrawerItem("abschuesse", R.string.nav_harvests, Icons.Filled.Assessment),
+    DrawerItem("offline_sync", R.string.nav_offline_sync, Icons.Filled.Sync),
+    DrawerItem("wildkameras", R.string.nav_wildkameras, Icons.Filled.Visibility),
+    DrawerItem("admin", R.string.nav_admin, Icons.Filled.Settings)
+)
+
+private val AppBottomNavItems: List<BottomNavItem> = listOf(
+    BottomNavItem("home", "Übersicht", Icons.Filled.Home),
+    BottomNavItem("wildschaeden", "Schäden", Icons.AutoMirrored.Filled.List),
+    BottomNavItem("karte", "Karte", Icons.Filled.Map),
+    BottomNavItem("paechter", "Pächter", Icons.Filled.ViewKanban),
+    BottomNavItem("offline_sync", "Offline", Icons.Filled.Sync)
 )
 
 class MainActivity : ComponentActivity() {
@@ -109,7 +151,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.auto(
+                lightScrim = AndroidColor.argb(0xE6, 0xFF, 0xFF, 0xFF),
+                darkScrim = AndroidColor.argb(0x80, 0x1B, 0x1B, 0x1B)
+            )
+        )
         OsmCacheManager.initialize(this)
         DamageNotificationService.createNotificationChannel(this)
 
@@ -144,36 +192,18 @@ fun WildschadenAppShell(
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
 
-    val drawerItems = remember {
-        listOf(
-            DrawerItem("home", R.string.nav_home, Icons.Filled.Home),
-            DrawerItem("gps_tracking", R.string.nav_gps_tracking, Icons.AutoMirrored.Filled.DirectionsWalk),
-            DrawerItem("wildschaeden", R.string.nav_damages, Icons.AutoMirrored.Filled.List),
-            DrawerItem("neuer_schaden", R.string.nav_new_damage, Icons.Filled.AddCircle),
-            DrawerItem("karte", R.string.nav_map, Icons.Filled.Map),
-            DrawerItem("paechter", R.string.nav_kanban, Icons.Filled.ViewKanban),
-            DrawerItem("kalkulator", R.string.nav_calculator, Icons.Filled.Calculate),
-            DrawerItem("sichtungen", R.string.nav_sightings, Icons.Filled.Visibility),
-            DrawerItem("checklisten", R.string.nav_checklists, Icons.Filled.Checklist),
-            DrawerItem("assistent", R.string.nav_assistant, Icons.AutoMirrored.Filled.Chat),
-            DrawerItem("statistiken", R.string.nav_statistics, Icons.Filled.BarChart),
-            DrawerItem("abschuesse", R.string.nav_harvests, Icons.Filled.Assessment),
-            DrawerItem("offline_sync", R.string.nav_offline_sync, Icons.Filled.Sync),
-            DrawerItem("wildkameras", R.string.nav_wildkameras, Icons.Filled.Visibility),
-            DrawerItem("admin", R.string.nav_admin, Icons.Filled.Settings)
-        )
-    }
-
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route ?: "home"
 
-    fun navigateToRoute(route: String) {
-        navController.navigate(route) {
-            popUpTo(navController.graph.findStartDestination().id) {
-                saveState = true
+    val navigateToRoute: (String) -> Unit = remember(navController) {
+        { route ->
+            navController.navigate(route) {
+                popUpTo(navController.graph.findStartDestination().id) {
+                    saveState = true
+                }
+                launchSingleTop = true
+                restoreState = true
             }
-            launchSingleTop = true
-            restoreState = true
         }
     }
 
@@ -181,54 +211,56 @@ fun WildschadenAppShell(
         drawerState = drawerState,
         gesturesEnabled = currentRoute != "karte" && currentRoute != "gps_tracking",
         drawerContent = {
-            ModalDrawerSheet(
-                modifier = Modifier.verticalScroll(rememberScrollState())
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.app_logo_rechberg),
-                        contentDescription = "Logo",
-                        contentScale = ContentScale.Crop,
+            ModalDrawerSheet {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Row(
                         modifier = Modifier
-                            .size(42.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column {
-                        Text(
-                            text = stringResource(R.string.app_brand_title),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
+                            .padding(horizontal = 20.dp, vertical = 18.dp)
+                            .semantics(mergeDescendants = true) { heading() },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.app_logo_rechberg),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(RoundedCornerShape(10.dp))
                         )
-                        Text(
-                            text = stringResource(R.string.app_brand_subtitle),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = stringResource(R.string.app_brand_title),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = stringResource(R.string.app_brand_subtitle),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    HorizontalDivider()
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    AppDrawerItems.forEach { item ->
+                        NavigationDrawerItem(
+                            icon = { Icon(item.icon, contentDescription = null) },
+                            label = { Text(stringResource(item.labelRes)) },
+                            selected = currentRoute == item.route,
+                            onClick = {
+                                scope.launch { drawerState.close() }
+                                if (currentRoute != item.route) {
+                                    navigateToRoute(item.route)
+                                }
+                            },
+                            modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
                         )
                     }
+                    Spacer(modifier = Modifier.height(16.dp))
                 }
-                HorizontalDivider()
-                Spacer(modifier = Modifier.height(8.dp))
-
-                drawerItems.forEach { item ->
-                    NavigationDrawerItem(
-                        icon = { Icon(item.icon, contentDescription = null) },
-                        label = { Text(stringResource(item.labelRes)) },
-                        selected = currentRoute == item.route,
-                        onClick = {
-                            scope.launch { drawerState.close() }
-                            if (currentRoute != item.route) {
-                                navigateToRoute(item.route)
-                            }
-                        },
-                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
-                    )
-                }
-                Spacer(modifier = Modifier.height(16.dp))
             }
         }
     ) {
@@ -236,10 +268,13 @@ fun WildschadenAppShell(
             topBar = {
                 TopAppBar(
                     title = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.semantics(mergeDescendants = true) {}
+                        ) {
                             Image(
                                 painter = painterResource(id = R.drawable.app_logo_rechberg),
-                                contentDescription = "Logo",
+                                contentDescription = null,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
                                     .size(34.dp)
@@ -264,13 +299,13 @@ fun WildschadenAppShell(
                         IconButton(onClick = { navigateToRoute("admin") }) {
                             Icon(
                                 imageVector = Icons.Filled.Settings,
-                                contentDescription = "Einstellungen"
+                                contentDescription = "Admin-Einstellungen öffnen"
                             )
                         }
                         IconButton(onClick = { scope.launch { drawerState.open() } }) {
                             Icon(
                                 imageVector = Icons.Filled.Menu,
-                                contentDescription = "Menü"
+                                contentDescription = "Navigationsmenü öffnen"
                             )
                         }
                     },
@@ -283,43 +318,24 @@ fun WildschadenAppShell(
             },
             bottomBar = {
                 NavigationBar {
-                    NavigationBarItem(
-                        selected = currentRoute == "home",
-                        onClick = { navigateToRoute("home") },
-                        icon = { Icon(Icons.Filled.Home, contentDescription = "Übersicht") },
-                        label = { Text("Übersicht") }
-                    )
-                    NavigationBarItem(
-                        selected = currentRoute == "wildschaeden",
-                        onClick = { navigateToRoute("wildschaeden") },
-                        icon = { Icon(Icons.AutoMirrored.Filled.List, contentDescription = "Schäden") },
-                        label = { Text("Schäden") }
-                    )
-                    NavigationBarItem(
-                        selected = currentRoute == "karte",
-                        onClick = { navigateToRoute("karte") },
-                        icon = { Icon(Icons.Filled.Map, contentDescription = "Karte") },
-                        label = { Text("Karte") }
-                    )
-                    NavigationBarItem(
-                        selected = currentRoute == "paechter",
-                        onClick = { navigateToRoute("paechter") },
-                        icon = { Icon(Icons.Filled.ViewKanban, contentDescription = "Pächter") },
-                        label = { Text("Pächter") }
-                    )
-                    NavigationBarItem(
-                        selected = currentRoute == "offline_sync",
-                        onClick = { navigateToRoute("offline_sync") },
-                        icon = { Icon(Icons.Filled.Sync, contentDescription = "Offline") },
-                        label = { Text("Offline") }
-                    )
+                    AppBottomNavItems.forEach { item ->
+                        NavigationBarItem(
+                            selected = currentRoute == item.route,
+                            onClick = { navigateToRoute(item.route) },
+                            icon = { Icon(item.icon, contentDescription = null) },
+                            label = { Text(item.label) }
+                        )
+                    }
                 }
             }
         ) { innerPadding ->
             NavHost(
                 navController = navController,
                 startDestination = "home",
-                modifier = Modifier.padding(innerPadding)
+                modifier = Modifier
+                    .padding(innerPadding)
+                    .consumeWindowInsets(innerPadding)
+                    .imePadding()
             ) {
                 composable("home") {
                     HomeScreen(viewModel = mainViewModel, navController = navController)

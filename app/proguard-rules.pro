@@ -72,3 +72,13 @@
 -keep class androidx.camera.** { *; }
 -keep interface androidx.camera.** { *; }
 -dontwarn androidx.camera.**
+
+# ------------------------------------------------------------------------------
+# Google Maps Platform (Maps SDK for Android & Maps Compose)
+# ------------------------------------------------------------------------------
+-keep class com.google.android.gms.maps.** { *; }
+-keep interface com.google.android.gms.maps.** { *; }
+-keep class com.google.maps.android.** { *; }
+-keep interface com.google.maps.android.** { *; }
+-dontwarn com.google.android.gms.maps.**
+-dontwarn com.google.maps.android.**
